@@ -22,8 +22,28 @@ pub struct Machine {
     pub remote_ip: Option<String>,
     pub remote_hostname: Option<String>,
     pub os_info: Option<String>,
+    pub local_ip: Option<String>,
+    pub nginx_status: Option<String>, // "active", "inactive", "error"
+    pub nginx_syntax_ok: bool,
+    pub nginx_version_epoch: u64,
     pub created_at: String,
     pub last_seen: Option<String>,
+}
+
+impl Machine {
+    pub fn get_setup_state(&self) -> &'static str {
+        let cf_active = self.status == "online";
+        let nginx_active = self.nginx_status.as_deref() == Some("active");
+        if cf_active && nginx_active {
+            "full_active"
+        } else if cf_active && !nginx_active {
+            "cf_only"
+        } else if !cf_active && nginx_active {
+            "nginx_only"
+        } else {
+            "pending"
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +57,8 @@ pub struct IngressRoute {
     pub access_app_id: Option<String>,
     pub is_protected: bool,
     pub allowed_emails: Option<String>,
+    pub client_max_body_size: Option<String>,
+    pub websocket_enabled: bool,
     pub status: String,    // "synced", "pending", "failed"
     pub created_at: String,
 }
@@ -56,10 +78,10 @@ pub struct DiscoveredService {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateMachineRequest {
-    pub name: String,
+    #[serde(default)]
+    pub name: String, // empty = use this server's hostname
     pub zone_id: Option<String>,
     pub zone_name: Option<String>,
-    pub server_url: Option<String>, // Override or use detected/saved server url
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +90,8 @@ pub struct CreateRouteRequest {
     pub service: String,
     pub protect: Option<bool>,
     pub allowed_emails: Option<String>,
+    pub client_max_body_size: Option<String>,
+    pub websocket_enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,7 +100,7 @@ pub struct ToggleRouteProtectRequest {
     pub allowed_emails: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct DiscoveredServiceItem {
     pub name: String,
     pub port: u16,
@@ -86,32 +110,13 @@ pub struct DiscoveredServiceItem {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct AgentServicesPayload {
-    pub setup_token: String,
-    pub services: Vec<DiscoveredServiceItem>,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct ExposeDiscoveredRequest {
     pub service_id: String,
     pub subdomain: String,
     pub protect: Option<bool>,
     pub allowed_emails: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RegisterAgentPayload {
-    pub setup_token: String,
-    pub hostname: Option<String>,
-    pub os_info: Option<String>,
-    pub public_ip: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct HeartbeatPayload {
-    pub setup_token: String,
-    pub uptime: Option<u64>,
-    pub load_avg: Option<String>,
+    pub client_max_body_size: Option<String>,
+    pub websocket_enabled: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

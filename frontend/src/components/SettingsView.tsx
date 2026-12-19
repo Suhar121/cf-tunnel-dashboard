@@ -6,7 +6,6 @@ import {
   Shield,
   CheckCircle2,
   AlertTriangle,
-  Loader2,
   ExternalLink,
   Save,
   Globe,
@@ -22,24 +21,46 @@ import {
   saveSettings,
   testCloudflareToken,
 } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { Input } from "@/components/ui/input";
 
 interface SettingsViewProps {
   onConfigured: () => void;
 }
 
+function Section({ title, description, children }: { title: string; description: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="grid grid-cols-1 gap-4 border-t border-line py-8 first:border-t-0 first:pt-0 md:grid-cols-[minmax(0,280px)_minmax(0,1fr)] md:gap-10">
+      <div>
+        <h2 className="text-sm font-medium text-fg">{title}</h2>
+        <p className="mt-1 text-[13px] text-fg-2">{description}</p>
+      </div>
+      <div className="space-y-5">{children}</div>
+    </section>
+  );
+}
+
+function Label({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) {
+  return (
+    <div className="mb-1.5 flex items-baseline justify-between gap-3">
+      <span className="text-[13px] font-medium text-fg">{children}</span>
+      {hint && <span className="text-xs text-fg-3">{hint}</span>}
+    </div>
+  );
+}
+
 export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigured }) => {
   const [apiToken, setApiToken] = useState("");
   const [accountId, setAccountId] = useState("");
-  const [serverUrl, setServerUrl] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
-  const [detectedLanIp, setDetectedLanIp] = useState("192.168.29.143");
   const [currentConfig, setCurrentConfig] = useState<CloudflareSettings | null>(null);
   const [zones, setZones] = useState<CloudflareZone[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
+  const [, setTestResult] = useState<{
     valid: boolean;
     accounts?: Array<{ id: string; name: string }>;
     error?: string;
@@ -55,18 +76,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigured }) => {
       setLoading(true);
       const data = await fetchSettings();
       setCurrentConfig(data);
-      if (data.detected_lan_ip) {
-        setDetectedLanIp(data.detected_lan_ip);
-      }
       if (data.account_id) setAccountId(data.account_id);
       if (data.admin_email) setAdminEmail(data.admin_email);
-      if (data.server_url) {
-        setServerUrl(data.server_url);
-      } else if (data.detected_lan_ip) {
-        setServerUrl(`http://${data.detected_lan_ip}:8080`);
-      } else if (typeof window !== "undefined") {
-        setServerUrl(`${window.location.protocol}//${window.location.hostname}:8080`);
-      }
 
       if (data.configured) {
         try {
@@ -85,7 +96,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigured }) => {
 
   const handleTestToken = async () => {
     if (!apiToken.trim() && !currentConfig?.configured) {
-      setMessage({ type: "error", text: "Please enter an API token to test" });
+      setMessage({ type: "error", text: "Please enter an API token to verify" });
       return;
     }
 
@@ -101,11 +112,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigured }) => {
       if (res.accounts && res.accounts.length === 1 && !accountId) {
         setAccountId(res.accounts[0].id);
       }
+      setMessage({ type: "success", text: "Token verified successfully." });
     } catch (err: any) {
       setTestResult({
         valid: false,
         error: err.message || "Failed to verify token",
       });
+      setMessage({ type: "error", text: err.message || "Failed to verify token" });
     } finally {
       setTesting(false);
     }
@@ -128,11 +141,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigured }) => {
       await saveSettings({
         api_token: apiToken.trim() || "",
         account_id: accountId.trim(),
-        server_url: serverUrl.trim() || undefined,
         admin_email: adminEmail.trim() || undefined,
       });
 
-      setMessage({ type: "success", text: "Cloudflare settings saved and validated successfully!" });
+      setMessage({ type: "success", text: "Cloudflare credentials saved and verified." });
       await loadSettings();
       onConfigured();
     } catch (err: any) {
@@ -144,263 +156,128 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigured }) => {
 
   if (loading) {
     return (
-      <div className="py-24 flex items-center justify-center text-neutral-400 gap-2">
-        <Loader2 className="w-5 h-5 animate-spin text-orange-400" />
-        <span className="text-sm">Loading Cloudflare settings...</span>
+      <div className="flex items-center justify-center gap-2 py-20 text-sm text-fg-2">
+        <RefreshCw className="size-4 animate-spin text-fg-3" />
+        Loading settings
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2.5">
-          <Key className="w-5 h-5 text-orange-400" />
-          Cloudflare API & Dashboard Setup
-        </h2>
-        <p className="text-xs text-neutral-400 mt-1">
-          Connect your Cloudflare Zero Trust account to enable automated tunnel creation, token generation, and DNS management.
-        </p>
-      </div>
+    <div className="rise mx-auto max-w-5xl space-y-8">
+      <header>
+        <h1 className="text-[28px] font-medium leading-tight">Settings</h1>
+        <p className="mt-1 text-sm text-fg-2">Cloudflare account for this server, and appearance</p>
+      </header>
 
       {message && (
         <div
-          className={`p-4 rounded-xl text-xs flex items-center gap-2.5 ${
-            message.type === "success"
-              ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-300"
-              : "bg-rose-500/10 border border-rose-500/20 text-rose-300"
+          className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-[13px] ${
+            message.type === "success" ? "border-ok/25 bg-ok/5 text-ok" : "border-err/25 bg-err/5 text-err"
           }`}
         >
-          {message.type === "success" ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{message.text}</span>
+          {message.type === "success" ? <CheckCircle2 className="size-4 shrink-0" /> : <AlertTriangle className="size-4 shrink-0" />}
+          {message.text}
         </div>
       )}
 
-      {/* Settings Form */}
-      <form onSubmit={handleSave} className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 space-y-6 shadow-xl">
-        <div className="flex items-center justify-between pb-4 border-b border-neutral-800">
-          <div className="flex items-center gap-2.5">
-            <Shield className="w-4 h-4 text-orange-400" />
-            <h3 className="text-sm font-semibold text-white">Credentials & Token Configuration</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                currentConfig?.configured ? "bg-emerald-400" : "bg-amber-400"
-              }`}
-            />
-            <span className="text-xs font-medium text-neutral-300">
-              {currentConfig?.configured ? "Connected" : "Unconfigured"}
-            </span>
-          </div>
-        </div>
-
-        {/* API Token Input */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-medium text-neutral-300">Cloudflare API Token</label>
-            <a
-              href="https://dash.cloudflare.com/profile/api-tokens"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[11px] text-orange-400 hover:text-orange-300 flex items-center gap-1"
-            >
-              <span>Edit Token in Cloudflare Dashboard</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-
-          {currentConfig?.configured && (
-            <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Active Token Saved: <code className="font-mono font-bold text-white bg-black/40 px-1.5 py-0.5 rounded">{currentConfig.masked_token}</code></span>
-              </div>
-              <span className="text-[10px] text-neutral-400">Leave field below blank to keep</span>
-            </div>
-          )}
-
-          <div className="flex gap-2">
-            <input
-              type="password"
-              value={apiToken}
-              onChange={(e) => setApiToken(e.target.value)}
-              placeholder={currentConfig?.masked_token ? "Enter new token to replace (or leave blank to keep)" : "Paste API Token (Bearer ...)"}
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-2.5 text-xs text-neutral-200 focus:outline-none focus:border-orange-500/60 font-mono"
-            />
-            <button
-              type="button"
-              onClick={handleTestToken}
-              disabled={testing || (!apiToken && !currentConfig?.configured)}
-              className="shrink-0 px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium rounded-xl transition-all disabled:opacity-40 flex items-center gap-2 cursor-pointer"
-            >
-              {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5 text-orange-400" />}
-              <span>Test Token</span>
-            </button>
-          </div>
-          <div className="text-[11px] text-neutral-400 space-y-1 bg-neutral-950/60 border border-neutral-800/80 rounded-xl p-3">
-            <span className="font-semibold text-neutral-300">Required Token Permissions:</span>
-            <ul className="list-disc list-inside space-y-0.5 text-neutral-400 pl-1">
-              <li><strong className="text-orange-400">Account</strong> ➔ <strong className="text-neutral-200">Cloudflare Tunnel</strong> ➔ <strong className="text-neutral-200">Edit</strong> (creates & manages tunnels)</li>
-              <li><strong className="text-orange-400">Zone</strong> ➔ <strong className="text-neutral-200">DNS</strong> ➔ <strong className="text-neutral-200">Edit</strong> (creates CNAME subdomain records)</li>
-              <li><strong className="text-orange-400">Account</strong> ➔ <strong className="text-neutral-200">Access: Apps and Policies</strong> ➔ <strong className="text-neutral-200">Edit</strong> (enables 1-click Zero Trust Email PIN)</li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Test Result Box */}
-        {testResult && (
-          <div
-            className={`p-3.5 rounded-xl border text-xs space-y-2 ${
-              testResult.valid
-                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300"
-                : "bg-rose-500/10 border border-rose-500/20 text-rose-300"
-            }`}
-          >
-            <div className="flex items-center gap-2 font-medium">
-              {testResult.valid ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-rose-400" />}
-              <span>{testResult.valid ? "Token is valid and active!" : testResult.error || "Token invalid"}</span>
-            </div>
-            {testResult.accounts && testResult.accounts.length > 0 && (
-              <div className="text-[11px] space-y-1 text-neutral-300">
-                <span className="text-neutral-400">Available Accounts:</span>
-                <div className="flex flex-wrap gap-1.5 mt-1">
-                  {testResult.accounts.map((acc) => (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      onClick={() => setAccountId(acc.id)}
-                      className="px-2.5 py-1 bg-neutral-900 border border-neutral-700 rounded-lg hover:border-orange-400 font-mono text-[11px] text-neutral-200 transition-colors"
-                    >
-                      {acc.name} ({acc.id.substring(0, 8)}...)
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Account ID */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-neutral-300">Cloudflare Account ID (32-character Hex)</label>
-          <input
-            type="text"
-            required
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            placeholder="e.g. 6f86803dd1cba77b41ce65908266d8e3"
-            className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-2.5 text-xs text-neutral-200 focus:outline-none focus:border-orange-500/60 font-mono"
-          />
-          <p className="text-[11px] text-neutral-500">
-            Found on the right sidebar of any domain overview in your Cloudflare dashboard.
-          </p>
-        </div>
-
-        {/* Default Admin Email for Zero Trust */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-medium text-neutral-300 flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-orange-400" />
-              Default Admin Email (Cloudflare Zero Trust Access)
-            </label>
-            <span className="text-[10px] text-neutral-500">Optional / Recommended</span>
-          </div>
-          <input
-            type="email"
-            value={adminEmail}
-            onChange={(e) => setAdminEmail(e.target.value)}
-            placeholder="e.g. admin@example.com"
-            className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-2.5 text-xs text-neutral-200 focus:outline-none focus:border-orange-500/60 font-mono"
-          />
-          <p className="text-[11px] text-neutral-500">
-            When protecting subdomains with Cloudflare Access, this email receives the 1-time login PIN OTP. Requires <span className="text-neutral-300">Account.Access: Apps and Policies: Edit</span> token permission.
-          </p>
-        </div>
-
-        {/* Dashboard Server Base URL */}
-        <div className="space-y-1.5 pt-2 border-t border-neutral-800/80">
-          <label className="text-xs font-medium text-neutral-300 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <Server className="w-3.5 h-3.5 text-neutral-400" />
-              Dashboard Reachable Address (Server URL)
-            </span>
-            <span className="text-[11px] text-neutral-500">Used for generated curl commands</span>
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={serverUrl}
-              onChange={(e) => setServerUrl(e.target.value)}
-              placeholder={`http://${detectedLanIp}:8080`}
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-4 py-2.5 text-xs text-neutral-200 focus:outline-none focus:border-orange-500/60 font-mono"
-            />
-            <button
-              type="button"
-              onClick={() => setServerUrl(`http://${detectedLanIp}:8080`)}
-              className="shrink-0 px-3 py-2 bg-neutral-800 hover:bg-neutral-700 text-orange-300 text-xs font-mono font-medium rounded-xl transition-all cursor-pointer border border-neutral-700"
-              title="Auto-fill with laptop Wi-Fi IP address"
-            >
-              Use Laptop IP ({detectedLanIp})
-            </button>
-          </div>
-          <p className="text-[11px] text-neutral-500">
-            For remote Ubuntu/lab machines, use your laptop&apos;s Wi-Fi IP (<code className="text-orange-300 font-mono">http://{detectedLanIp}:8080</code>) instead of <code className="text-neutral-400 font-mono">localhost</code> so the remote machine can connect.
-          </p>
-        </div>
-
-        {/* Connected Domains Overview */}
-        {zones.length > 0 && (
-          <div className="space-y-2 pt-3 border-t border-neutral-800/80">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-neutral-200 flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-purple-400" />
-                Verified Connected Domains ({zones.length})
-              </label>
-              <span className="text-[10px] text-emerald-400 font-medium">Ready for Tunnels</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {zones.map((z) => (
-                <div
-                  key={z.id}
-                  className="p-3 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center justify-between font-mono text-xs"
+      <form onSubmit={handleSave} className="rounded-xl border border-line bg-surface p-6 sm:p-8">
+        <Section
+          title="Cloudflare account"
+          description={
+            <>
+              The token needs three permissions: Account · Cloudflare Tunnel: Edit, Zone · DNS: Edit, and Account · Access: Apps and Policies: Edit
+            </>
+          }
+        >
+          <div>
+            <Label
+              hint={
+                <a
+                  href="https://dash.cloudflare.com/profile/api-tokens"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-accent-ink hover:underline"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span className="text-neutral-200 font-medium">{z.name}</span>
-                  </div>
-                  <span className="text-[10px] font-sans px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 uppercase font-semibold">
-                    {z.status}
-                  </span>
-                </div>
-              ))}
+                  Create a token
+                  <ExternalLink className="size-3" />
+                </a>
+              }
+            >
+              API token
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                type="password"
+                value={apiToken}
+                onChange={(e) => setApiToken(e.target.value)}
+                placeholder={currentConfig?.masked_token ? `Current: ${currentConfig.masked_token}` : "Paste a Cloudflare API token"}
+                className="font-mono"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleTestToken}
+                disabled={testing || (!apiToken && !currentConfig?.configured)}
+                isLoading={testing}
+                className="shrink-0"
+              >
+                {!testing && <Radio />}
+                Verify
+              </Button>
             </div>
+            {currentConfig?.configured && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-fg-3">
+                <CheckCircle2 className="size-3.5 text-ok" />
+                A token is saved. Leave this empty to keep it.
+              </p>
+            )}
           </div>
+
+          <div>
+            <Label>Account ID</Label>
+            <Input
+              type="text"
+              required
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              placeholder="32-character account ID"
+              className="font-mono"
+            />
+            <p className="mt-2 text-xs text-fg-3">Shown in the sidebar of any domain overview in the Cloudflare dashboard</p>
+          </div>
+
+          <div>
+            <Label hint="Optional">Default sign-in email</Label>
+            <Input type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="admin@example.com" />
+            <p className="mt-2 text-xs text-fg-3">Pre-filled when you protect a route with Zero Trust</p>
+          </div>
+        </Section>
+
+        {zones.length > 0 && (
+          <Section title="Domains" description="Zones this token can manage. Routes are created as CNAME records on them.">
+            <ul className="divide-y divide-line rounded-lg border border-line">
+              {zones.map((z) => (
+                <li key={z.id} className="flex h-11 items-center justify-between px-4">
+                  <span className="font-mono text-[13px] text-fg">{z.name}</span>
+                  <span className={`flex items-center gap-1.5 text-xs ${z.status === "active" ? "text-ok" : "text-fg-3"}`}>
+                    <span className={`size-1.5 rounded-full ${z.status === "active" ? "bg-ok" : "bg-fg-3"}`} />
+                    {z.status === "active" ? "Active" : z.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Section>
         )}
 
-        {/* Save button */}
-        <div className="pt-4 flex items-center justify-end">
-          <button
-            type="submit"
-            disabled={saving}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white shadow-md shadow-orange-500/20 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
-          >
-            {saving ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Saving & Verifying...</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4" />
-                <span>Save Configuration</span>
-              </>
-            )}
-          </button>
+        <Section title="Appearance" description="Stored in this browser only">
+          <ThemeToggle className="max-w-[240px]" />
+        </Section>
+
+        <div className="flex items-center justify-end gap-3 border-t border-line pt-6">
+          <Button type="submit" disabled={saving} isLoading={saving}>
+            Save changes
+          </Button>
         </div>
       </form>
     </div>

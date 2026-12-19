@@ -11,6 +11,11 @@ export interface Machine {
   remote_ip: string | null;
   remote_hostname: string | null;
   os_info: string | null;
+  local_ip?: string | null;
+  nginx_status?: string | null;
+  nginx_syntax_ok?: boolean;
+  nginx_version_epoch?: number;
+  setup_state?: "full_active" | "cf_only" | "nginx_only" | "pending";
   created_at: string;
   last_seen: string | null;
   routes_count?: number;
@@ -27,8 +32,19 @@ export interface IngressRoute {
   access_app_id?: string | null;
   is_protected: boolean;
   allowed_emails?: string | null;
+  client_max_body_size?: string | null;
+  websocket_enabled?: boolean;
   status: "synced" | "pending" | "dns_failed" | "config_failed";
   created_at: string;
+}
+
+export interface AddRouteResult {
+  route_id: string;
+  hostname: string;
+  is_protected: boolean;
+  status: IngressRoute["status"];
+  /** set when the route was saved but nginx on this server could not be updated */
+  nginx_error?: string | null;
 }
 
 export interface DiscoveredService {
@@ -54,8 +70,11 @@ export interface CloudflareSettings {
 
 export interface NetworkInfo {
   local_ip: string;
-  backend_url: string;
-  frontend_url: string;
+  hostname: string;
+  /** port the panel itself listens on */
+  port: number;
+  /** false when the panel runs somewhere it won't touch nginx/cloudflared (dev) */
+  local_apply: boolean;
 }
 
 export interface CloudflareZone {
@@ -130,9 +149,7 @@ export async function fetchMachineDetails(id: string): Promise<{
   machine: Machine;
   routes: IngressRoute[];
   discovered?: DiscoveredService[];
-  curl_command: string;
-  direct_command?: string;
-  tunnel_token?: string;
+  nginx_config_path?: string;
 }> {
   const res = await fetch(`${API_BASE}/api/machines/${id}`);
   const json = await res.json();
@@ -140,12 +157,12 @@ export async function fetchMachineDetails(id: string): Promise<{
   return json;
 }
 
+/** Set up this server: creates the tunnel and installs it here, then writes nginx. */
 export async function createMachine(data: {
-  name: string;
+  name?: string;
   zone_id?: string;
   zone_name?: string;
-  server_url?: string;
-}): Promise<{ machine: Machine; curl_command: string }> {
+}): Promise<{ machine: Machine; warnings: string[] }> {
   const res = await fetch(`${API_BASE}/api/machines`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -171,8 +188,10 @@ export async function addRoute(
     service: string;
     protect?: boolean;
     allowed_emails?: string;
+    client_max_body_size?: string;
+    websocket_enabled?: boolean;
   }
-): Promise<IngressRoute> {
+): Promise<AddRouteResult> {
   const res = await fetch(`${API_BASE}/api/machines/${machineId}/routes`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -224,7 +243,7 @@ export async function exposeDiscoveredService(
     protect?: boolean;
     allowed_emails?: string;
   }
-): Promise<IngressRoute> {
+): Promise<AddRouteResult> {
   const res = await fetch(`${API_BASE}/api/machines/${machineId}/expose-discovered`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -248,4 +267,59 @@ export async function fetchLogs(): Promise<AuditLog[]> {
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to fetch logs");
   return json.logs || [];
+}
+
+export async function fetchNginxConfig(machineId: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/machines/${machineId}/nginx-config`);
+  if (!res.ok) throw new Error("Failed to fetch Nginx configuration");
+  return res.text();
+}
+
+export async function reloadNginx(
+  machineId: string
+): Promise<{ success: boolean; nginx_version_epoch: number; message: string }> {
+  const res = await fetch(`${API_BASE}/api/machines/${machineId}/nginx-reload`, {
+    method: "POST",
+  });
+  const json = await res.json();
+  if (!res.ok || !json.success) throw new Error(json.error || "Failed to trigger Nginx reload");
+  return json;
+}
+
+export interface QuickTunnel {
+  id: string;
+  target: string;
+  /** random https://….trycloudflare.com address; changes whenever the tunnel restarts */
+  url: string | null;
+  status: "starting" | "running" | "stopped" | "error";
+  error: string | null;
+  created_at: string;
+}
+
+export async function fetchQuickTunnels(): Promise<QuickTunnel[]> {
+  const res = await fetch(`${API_BASE}/api/quick-tunnels`);
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || "Failed to load quick tunnels");
+  return json.tunnels || [];
+}
+
+export async function startQuickTunnel(target: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/quick-tunnels`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target }),
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || "Failed to start quick tunnel");
+}
+
+export async function restartQuickTunnel(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/quick-tunnels/${id}/restart`, { method: "POST" });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || "Failed to restart quick tunnel");
+}
+
+export async function removeQuickTunnel(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/quick-tunnels/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error("Failed to stop quick tunnel");
 }

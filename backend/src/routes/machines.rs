@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::cloudflare::CloudflareClient;
 use crate::db::{
     delete_machine, delete_route, get_cloudflare_settings, get_discovered_service, get_machine,
-    get_route, get_setting, insert_machine, insert_route, list_discovered_services, list_machines,
+    get_route, insert_machine, insert_route, list_discovered_services, list_machines,
     list_routes_for_machine, log_event, mark_service_exposure, update_machine_status,
     update_route_access, update_route_dns, DbPool,
 };
@@ -64,6 +64,11 @@ pub async fn list_machines_handler(State(pool): State<DbPool>) -> impl IntoRespo
                     "remote_ip": m.remote_ip,
                     "remote_hostname": m.remote_hostname,
                     "os_info": m.os_info,
+                    "local_ip": m.local_ip,
+                    "nginx_status": m.nginx_status,
+                    "nginx_syntax_ok": m.nginx_syntax_ok,
+                    "nginx_version_epoch": m.nginx_version_epoch,
+                    "setup_state": m.get_setup_state(),
                     "created_at": m.created_at,
                     "last_seen": m.last_seen,
                     "routes_count": routes.len(),
@@ -110,32 +115,14 @@ pub async fn get_machine_handler(
     let routes = list_routes_for_machine(&pool, &id).unwrap_or_default();
     let discovered = list_discovered_services(&pool, &id).unwrap_or_default();
 
-    let detected_ip = crate::detect_local_ip();
-    let server_url = get_setting(&pool, "server_url")
-        .unwrap_or(None)
-        .filter(|s| !s.trim().is_empty() && !s.contains("localhost") && !s.contains("127.0.0.1"))
-        .unwrap_or_else(|| format!("http://{}:8080", detected_ip));
-
-    let curl_command = format!(
-        "curl -fsSL {}/setup/{}.sh | sudo bash",
-        server_url.trim_end_matches('/'),
-        machine.setup_token
-    );
-
-    let token_str = machine.tunnel_token.as_deref().unwrap_or("");
-    let direct_command = format!(
-        "curl -L --output /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb && sudo dpkg -i /tmp/cloudflared.deb && sudo cloudflared service install {}",
-        token_str
-    );
-
     Ok(Json(json!({
         "success": true,
         "machine": machine,
+        "setup_state": machine.get_setup_state(),
         "routes": routes,
         "discovered": discovered,
-        "curl_command": curl_command,
-        "direct_command": direct_command,
-        "tunnel_token": token_str,
+        "nginx_config_path": std::env::var("NGINX_CONF_PATH")
+            .unwrap_or_else(|_| "/etc/nginx/sites-available/cf-tunnel-panel.conf".to_string()),
     })))
 }
 
@@ -152,11 +139,21 @@ pub async fn create_machine_handler(
             )
         })?;
 
+    if crate::local_node::this_machine(&pool).is_some() {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "This server is already set up. Remove it first to set it up again." })),
+        ));
+    }
+
     let client = CloudflareClient::new(cf_settings.api_token, cf_settings.account_id);
 
+    let name = Some(payload.name.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(crate::local_node::local_hostname);
+
     // Sanitize tunnel name (letters, numbers, dashes)
-    let sanitized_name = payload
-        .name
+    let sanitized_name = name
         .to_lowercase()
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' })
@@ -182,7 +179,7 @@ pub async fn create_machine_handler(
 
     let new_machine = Machine {
         id: machine_id.clone(),
-        name: payload.name.clone(),
+        name: name.clone(),
         setup_token: setup_token.clone(),
         tunnel_id: Some(tunnel_id.clone()),
         tunnel_name: Some(tunnel_name),
@@ -193,6 +190,10 @@ pub async fn create_machine_handler(
         remote_ip: None,
         remote_hostname: None,
         os_info: None,
+        local_ip: None,
+        nginx_status: Some("not_installed".to_string()),
+        nginx_syntax_ok: false,
+        nginx_version_epoch: 1,
         created_at: now,
         last_seen: None,
     };
@@ -210,32 +211,21 @@ pub async fn create_machine_handler(
         &format!("Created machine '{}' (Tunnel ID: {})", new_machine.name, tunnel_id),
     );
 
-    // Base URL for generated setup curl command
-    let detected_ip = crate::detect_local_ip();
-    let base_url = payload
-        .server_url
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| get_setting(&pool, "server_url").unwrap_or(None))
-        .filter(|s| !s.trim().is_empty() && !s.contains("localhost") && !s.contains("127.0.0.1"))
-        .unwrap_or_else(|| format!("http://{}:8080", detected_ip));
-
-    let curl_command = format!(
-        "curl -fsSL {}/setup/{}.sh | sudo bash",
-        base_url.trim_end_matches('/'),
-        setup_token
-    );
-
-    let token_str = new_machine.tunnel_token.as_deref().unwrap_or("");
-    let direct_command = format!(
-        "curl -L --output /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb && sudo dpkg -i /tmp/cloudflared.deb && sudo cloudflared service install {}",
-        token_str
-    );
+    // Install the tunnel on this server and write the (empty) nginx site.
+    let mut warnings: Vec<String> = Vec::new();
+    if let Err(e) = crate::local_node::install_tunnel_service(&pool, new_machine.tunnel_token.as_deref().unwrap_or("")).await {
+        log_event(&pool, "ERROR", &format!("Could not install cloudflared service: {}", e));
+        warnings.push(format!("Tunnel service: {}", e));
+    }
+    if let Err(e) = crate::local_node::apply_nginx(&pool, &new_machine.id).await {
+        warnings.push(format!("nginx: {}", e));
+    }
+    crate::local_node::health_tick(&pool).await;
 
     Ok(Json(json!({
         "success": true,
         "machine": new_machine,
-        "curl_command": curl_command,
-        "direct_command": direct_command,
+        "warnings": warnings,
     })))
 }
 
@@ -269,6 +259,8 @@ pub async fn delete_machine_handler(
         // Delete Tunnel
         let _ = client.delete_tunnel(tunnel_id).await;
     }
+
+    crate::local_node::uninstall_tunnel_service(&pool).await;
 
     delete_machine(&pool, &id).map_err(|e| {
         (
@@ -381,6 +373,8 @@ pub async fn add_route_handler(
         access_app_id,
         is_protected,
         allowed_emails: allowed_emails_str,
+        client_max_body_size: payload.client_max_body_size.or_else(|| Some("500M".to_string())),
+        websocket_enabled: payload.websocket_enabled.unwrap_or(true),
         status: "pending".to_string(),
         created_at: now,
     };
@@ -409,7 +403,8 @@ pub async fn add_route_handler(
     }
 
     let all_routes = list_routes_for_machine(&pool, &id).unwrap_or_default();
-    if let Err(e) = client.update_tunnel_ingress(&tunnel_id, &all_routes).await {
+    let is_nginx_active = machine.nginx_status.as_deref() == Some("active");
+    if let Err(e) = client.update_tunnel_ingress(&tunnel_id, &all_routes, is_nginx_active).await {
         status = "config_failed";
         log_event(&pool, "ERROR", &format!("Failed to update tunnel ingress: {}", e));
     }
@@ -419,6 +414,11 @@ pub async fn add_route_handler(
     // If port matches any discovered service, mark it exposed
     if let Some(port) = extract_port(&payload.service) {
         let _ = mark_service_exposure(&pool, &id, port, true);
+    }
+
+    let nginx_result = crate::local_node::apply_nginx(&pool, &id).await;
+    if let Err(ref e) = nginx_result {
+        log_event(&pool, "ERROR", &format!("Route saved but nginx was not updated: {}", e));
     }
 
     log_event(
@@ -433,6 +433,7 @@ pub async fn add_route_handler(
         "hostname": hostname,
         "is_protected": is_protected,
         "status": status,
+        "nginx_error": nginx_result.err().map(|e| e.to_string()),
     })))
 }
 
@@ -481,12 +482,15 @@ pub async fn delete_route_handler(
 
         // Re-push remaining routes to Cloudflare Ingress config
         let remaining_routes = list_routes_for_machine(&pool, &id).unwrap_or_default();
-        let _ = client.update_tunnel_ingress(tunnel_id, &remaining_routes).await;
+        let is_nginx_active = machine.nginx_status.as_deref() == Some("active");
+        let _ = client.update_tunnel_ingress(tunnel_id, &remaining_routes, is_nginx_active).await;
     } else {
         let _ = delete_route(&pool, &route_id);
     }
 
-    Ok(Json(json!({ "success": true, "message": "Route deleted" })))
+    let nginx_error = crate::local_node::apply_nginx(&pool, &id).await.err().map(|e| e.to_string());
+
+    Ok(Json(json!({ "success": true, "message": "Route deleted", "nginx_error": nginx_error })))
 }
 
 pub async fn toggle_route_protect_handler(
@@ -559,6 +563,8 @@ pub async fn toggle_route_protect_handler(
                 log_event(&pool, "WARN", &format!("Failed to delete Cloudflare Access app: {}", e));
             }
         }
+        // Also ensure any app registered for this domain is deleted cleanly
+        let _ = client.delete_access_app_by_domain(&route.hostname).await;
 
         update_route_access(&pool, &route_id, None, false, None).map_err(|e| {
             (
@@ -619,6 +625,8 @@ pub async fn expose_discovered_handler(
         service: target_service,
         protect: payload.protect,
         allowed_emails: payload.allowed_emails,
+        client_max_body_size: payload.client_max_body_size,
+        websocket_enabled: payload.websocket_enabled,
     };
 
     add_route_handler(State(pool), Path(id), Json(route_req)).await
@@ -666,8 +674,9 @@ pub async fn sync_machine_handler(
     }
 
     // 2. Sync Ingress configuration
+    let is_nginx_active = machine.nginx_status.as_deref() == Some("active");
     client
-        .update_tunnel_ingress(&tunnel_id, &routes)
+        .update_tunnel_ingress(&tunnel_id, &routes, is_nginx_active)
         .await
         .map_err(|e| {
             (
@@ -681,17 +690,33 @@ pub async fn sync_machine_handler(
     Ok(Json(json!({ "success": true, "message": "Successfully synchronized routes and DNS with Cloudflare" })))
 }
 
-pub async fn debug_access_policy_handler(
+pub async fn get_machine_nginx_config_handler(
     State(pool): State<DbPool>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let cf_settings = get_cloudflare_settings(&pool)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?
-        .unwrap();
-    let client = CloudflareClient::new(cf_settings.api_token, cf_settings.account_id);
-    let app_id = "d8625046-88e6-474e-b6f0-81b9dcf09a3f";
-    let (app, policies) = client.debug_app_and_policies(app_id).await.map_err(|e| {
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() })))
-    })?;
-    let access_logs = client.get_access_logs().await.unwrap_or_else(|e| json!({ "error": e.to_string() }));
-    Ok(Json(json!({ "app": app, "policies": policies, "access_logs": access_logs })))
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let machine = get_machine(&pool, &id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "Machine not found".to_string()))?;
+    let routes = list_routes_for_machine(&pool, &id).unwrap_or_default();
+    let conf = crate::nginx_compiler::compile_nginx_conf(&machine.name, &routes);
+    Ok((
+        StatusCode::OK,
+        [("content-type", "text/plain; charset=utf-8")],
+        conf,
+    ))
+}
+
+pub async fn reload_machine_nginx_handler(
+    State(pool): State<DbPool>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let epoch = crate::db::increment_machine_nginx_epoch(&pool, &id).unwrap_or(0);
+    match crate::local_node::apply_nginx(&pool, &id).await {
+        Ok(message) => Json(json!({
+            "success": true,
+            "nginx_version_epoch": epoch,
+            "message": message,
+        })),
+        Err(e) => Json(json!({ "success": false, "error": e.to_string() })),
+    }
 }

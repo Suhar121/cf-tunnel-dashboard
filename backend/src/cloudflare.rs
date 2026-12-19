@@ -216,6 +216,7 @@ impl CloudflareClient {
         &self,
         tunnel_id: &str,
         routes: &[IngressRoute],
+        nginx_active: bool,
     ) -> Result<()> {
         let url = format!(
             "https://api.cloudflare.com/client/v4/accounts/{}/cfd_tunnel/{}/configurations",
@@ -224,9 +225,20 @@ impl CloudflareClient {
 
         let mut ingress_rules: Vec<Value> = Vec::new();
         for r in routes {
+            // Non-HTTP protocols (e.g. ssh://, tcp://) always route directly.
+            // HTTP/HTTPS routes through local Nginx (:80) only when Nginx is active on the host;
+            // otherwise routes directly to target service so connectivity is never broken!
+            let target_service = if r.service.starts_with("ssh://") || r.service.starts_with("tcp://") {
+                r.service.clone()
+            } else if nginx_active {
+                "http://127.0.0.1:80".to_string()
+            } else {
+                r.service.clone()
+            };
+
             ingress_rules.push(serde_json::json!({
                 "hostname": r.hostname,
-                "service": r.service,
+                "service": target_service,
             }));
         }
 
@@ -426,6 +438,10 @@ impl CloudflareClient {
                 }
             }
         }
+        if idps.is_empty() {
+            idps.push("8196ba4b-f488-4ff5-9935-76dc26c7e2d9".to_string());
+            idps.push("1f5c34d4-5a7d-46a6-9ae1-9fa3b53d4d6c".to_string());
+        }
         idps
     }
 
@@ -471,21 +487,28 @@ impl CloudflareClient {
                 "https://api.cloudflare.com/client/v4/accounts/{}/access/apps/{}",
                 self.account_id, existing_id
             );
-            let mut update_payload = serde_json::json!({
+            let update_payload = serde_json::json!({
                 "name": name,
                 "domain": domain,
                 "type": "self_hosted",
+                "session_duration": "24h",
+                "auto_redirect_to_identity": false,
+                "allowed_idps": discovered_idps,
             });
-            if !discovered_idps.is_empty() {
-                update_payload["allowed_idps"] = serde_json::json!(discovered_idps);
-            }
-            let _ = self
+            let resp = self
                 .client
                 .put(&update_url)
                 .headers(self.headers())
                 .json(&update_payload)
                 .send()
-                .await;
+                .await?;
+            let body: Value = resp.json().await?;
+            if !body.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let err_msg = body["errors"][0]["message"]
+                    .as_str()
+                    .unwrap_or("Failed to update Cloudflare Access application");
+                return Err(anyhow!("{}", err_msg));
+            }
 
             existing_id
         } else {
@@ -499,12 +522,9 @@ impl CloudflareClient {
                 "domain": domain,
                 "type": "self_hosted",
                 "session_duration": "24h",
-                "auto_redirect_to_identity": false
+                "auto_redirect_to_identity": false,
+                "allowed_idps": discovered_idps,
             });
-
-            if !discovered_idps.is_empty() {
-                payload["allowed_idps"] = serde_json::json!(discovered_idps);
-            }
 
             let resp = self
                 .client
@@ -561,21 +581,31 @@ impl CloudflareClient {
 
                 if let Some(pol_id) = existing_policy_id {
                     let update_pol_url = format!("{}/{}", policy_url, pol_id);
-                    let _ = self
+                    let resp = self
                         .client
                         .put(&update_pol_url)
                         .headers(self.headers())
                         .json(&policy_payload)
                         .send()
-                        .await;
+                        .await?;
+                    let body: Value = resp.json().await?;
+                    if !body.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        let err = body["errors"][0]["message"].as_str().unwrap_or("Failed to update access policy");
+                        return Err(anyhow!("{}", err));
+                    }
                 } else {
-                    let _ = self
+                    let resp = self
                         .client
                         .post(&policy_url)
                         .headers(self.headers())
                         .json(&policy_payload)
                         .send()
-                        .await;
+                        .await?;
+                    let body: Value = resp.json().await?;
+                    if !body.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        let err = body["errors"][0]["message"].as_str().unwrap_or("Failed to create access policy");
+                        return Err(anyhow!("{}", err));
+                    }
                 }
             }
         }
@@ -613,17 +643,12 @@ impl CloudflareClient {
         Ok(())
     }
 
-    pub async fn debug_app_and_policies(&self, app_id: &str) -> Result<(Value, Value)> {
-        let app_url = format!("https://api.cloudflare.com/client/v4/accounts/{}/access/apps/{}", self.account_id, app_id);
-        let pol_url = format!("https://api.cloudflare.com/client/v4/accounts/{}/access/apps/{}/policies", self.account_id, app_id);
-        let r1: Value = self.client.get(&app_url).headers(self.headers()).send().await?.json().await?;
-        let r2: Value = self.client.get(&pol_url).headers(self.headers()).send().await?.json().await?;
-        Ok((r1, r2))
+    /// Ensure any Access application for this domain is deleted cleanly
+    pub async fn delete_access_app_by_domain(&self, domain: &str) -> Result<()> {
+        if let Ok(Some(existing_id)) = self.find_access_app_by_domain(domain).await {
+            let _ = self.delete_access_application(&existing_id).await;
+        }
+        Ok(())
     }
 
-    pub async fn get_access_logs(&self) -> Result<Value> {
-        let url = format!("https://api.cloudflare.com/client/v4/accounts/{}/access/logs/access_requests?limit=10", self.account_id);
-        let r: Value = self.client.get(&url).headers(self.headers()).send().await?.json().await?;
-        Ok(r)
-    }
 }

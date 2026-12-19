@@ -1,32 +1,226 @@
 @import "tailwindcss";
 
-:root {
-  --background: #09090b;
-  --foreground: #f4f4f5;
+/*
+ * Theme: "Edge Desk"
+ * Graphite neutrals for every surface, Cloudflare orange as the single accent.
+ * Surfaces, borders and text come from one ramp; colour lives in status and selection.
+ * Light and dark are both first-class. The theme is set on <html data-theme="…">.
+ */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #141415;
+  --sunken: #0f0f10;
+  --surface: #19191b;
+  --raised: #232325;
+  --overlay: #1c1c1e;
+
+  --line: rgb(237 237 237 / 0.08);
+  --line-strong: rgb(237 237 237 / 0.16);
+
+  --fg: #ededed;
+  --fg-2: #a1a1a6;
+  --fg-3: #85858b;
+
+  --accent: #f38020;
+  --accent-hover: #f6913c;
+  --accent-fg: #160b02;
+  --accent-ink: #f6a05a;
+
+  --ok: #4cc38a;
+  --warn: #e5a23b;
+  --err: #e5484d;
+
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow-float: 0 16px 48px rgb(0 0 0 / 0.45);
+  --highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  overflow-x: hidden;
+[data-theme="light"] {
+  color-scheme: light;
+
+  --canvas: #fafafa;
+  --sunken: #f4f4f5;
+  --surface: #ffffff;
+  --raised: #f0f0f1;
+  --overlay: #ffffff;
+
+  --line: rgb(23 23 23 / 0.09);
+  --line-strong: rgb(23 23 23 / 0.18);
+
+  --fg: #171717;
+  --fg-2: #525252;
+  --fg-3: #6e6e73;
+
+  --accent: #f38020;
+  --accent-hover: #e3720f;
+  --accent-fg: #1a0c00;
+  --accent-ink: #b4530a;
+
+  --ok: #16a34a;
+  --warn: #b7791f;
+  --err: #dc2626;
+
+  --scrim: rgb(15 15 16 / 0.32);
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.1);
+  --highlight: inset 0 1px 0 rgb(255 255 255 / 0.6);
 }
 
-/* Custom scrollbar */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-sunken: var(--sunken);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-overlay: var(--overlay);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-ink: var(--accent-ink);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-err: var(--err);
+  --color-scrim: var(--scrim);
+
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-float: var(--shadow-float);
+  --shadow-highlight: var(--highlight);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
+
+  html {
+    background-color: var(--canvas);
+  }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "ss01", "cv11";
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 28%, transparent);
+    color: var(--fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .font-mono,
+  code,
+  kbd,
+  pre {
+    font-variant-numeric: tabular-nums;
+  }
+
+  select {
+    background-color: var(--sunken);
+    color: var(--fg);
+  }
+}
+
+/* Kept for backwards compatibility with older markup */
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+.panel-card {
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.table-row-hover {
+  border-bottom: 1px solid var(--line);
+  transition: background-color 150ms var(--ease-out);
+}
+
+.table-row-hover:hover {
+  background-color: var(--raised);
+}
+
+/* Signature: the live signal dot. Only rendered for tunnels that are actually connected. */
+@keyframes signal {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--ok) 45%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in oklab, var(--ok) 0%, transparent);
+  }
+}
+
+.pulse-dot,
+.signal-dot {
+  animation: signal 2.4s var(--ease-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot,
+  .signal-dot {
+    animation: none;
+  }
+}
+
+/* Entrance used once per view */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 360ms var(--ease-out) both;
+}
+
+/* Scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #18181b;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
-  border-radius: 9999px;
+  background: var(--line-strong);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: var(--fg-3);
+  background-clip: padding-box;
 }

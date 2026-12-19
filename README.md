@@ -14,123 +14,127 @@
 
 ---
 
-## ⚡ The Problem Solved
+## What it is
 
-Whenever you set up a new remote server, lab machine, or VM:
-- ❌ **Manual cloudflared install:** Locating, downloading, and unpacking the correct architecture binary (`amd64`, `arm64`, etc.).
-- ❌ **Manual authentication:** Running `cloudflared tunnel login` or transferring `cert.pem` files across devices.
-- ❌ **Manual YAML maintenance:** Crafting `~/.cloudflared/config.yml` with tunnel UUIDs, credential paths, ingress route arrays, and catch-all 404 rules.
-- ❌ **Manual DNS management:** Logging into the Cloudflare dashboard to manually create and proxy CNAME records for every single subdomain.
-- ❌ **Manual systemd daemons:** Configuring services, permissions, and log rotations.
+A small panel that runs **on the server it manages**. Each server owns its own
+Cloudflare tunnel and nginx config: add a route in the panel and it is written
+to this server's nginx and pushed to Cloudflare (DNS + tunnel ingress + optional
+Access email PIN) straight away. No central dashboard, no agent polling your PC.
 
-### 🚀 The Solution with this Dashboard
+## Install on a server
 
-1. **Start the Dashboard** on your primary machine or laptop.
-2. Click **"Add Server / Lab Node"** and pick your Cloudflare domain.
-3. SSH into your remote server and paste the **1-line setup command**:
-   ```bash
-   curl -L --output /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb && sudo dpkg -i /tmp/cloudflared.deb && sudo cloudflared service install <TUNNEL_TOKEN>
-   ```
-4. **Instant Edge Handshake:**
-   - The remote machine installs `cloudflared` as a background `systemd` daemon.
-   - It establishes secure outbound QUIC / HTTP2 tunnels to Cloudflare Edge.
-   - The dashboard automatically detects the connection and marks the node **🟢 Online**.
-5. **No-YAML Ingress Routing:** Click **"Subdomains"** on any machine in the dashboard to map ports:
-   - `api.yourdomain.com` ➔ `http://localhost:8000`
-   - `app.yourdomain.com` ➔ `http://localhost:3000`
-   - `ssh.yourdomain.com` ➔ `ssh://localhost:22`
-   - **Both DNS CNAMEs and Edge ingress rules are pushed to Cloudflare in real time without touching configuration files on the remote server.**
+Linux with systemd (Ubuntu/Debian, or Fedora/RHEL-like), as root.
 
----
+**1. Get the code onto the server.** Either clone it (once this repo is pushed
+and public):
 
-## 🏗️ System Architecture
-
-```
-┌────────────────────────────────────────────────────────┐
-│               Next.js 16 Dashboard (:3000)             │
-│   • Node Health Badges (Online / Offline / Pending)    │
-│   • Subdomain & Port Ingress Manager                   │
-│   • One-Click Setup Commands & Firewall Bypass         │
-└───────────────────────────┬────────────────────────────┘
-                            │ (Transparent Proxy / REST)
-┌───────────────────────────▼────────────────────────────┐
-│                Rust Axum Backend (:8080)               │
-│   • SQLite Persistence (`cf_dashboard.db`)             │
-│   • Dynamic Bash Provisioner Generator                 │
-│   • Cloudflare v4 REST API Client                      │
-│   • Real-Time Edge Health Synchronizer                 │
-└──────────────┬──────────────────────────┬──────────────┘
-               │                          │
-        (Cloudflare API)             (Tunnel Run)
-               │                          │
-┌──────────────▼────────────┐    ┌────────▼──────────────────────┐
-│   Cloudflare Edge Network │    │ Remote Node (Ubuntu / Lab)    │
-│ • Zero Trust CFD Tunnels  │    │ • systemd service daemon      │
-│ • Remote Ingress Engine   │◄───┤ • Outbound QUIC connection    │
-│ • Automatic DNS CNAMEs    │    │ • Zero open inbound ports     │
-└───────────────────────────┘    └───────────────────────────────┘
-```
-
----
-
-## ✨ Features
-
-- **Zero-Touch Provisioning:** Generates commands with embedded tokens for Ubuntu/Debian (`.deb`) and generic Linux (`binary`).
-- **Edge Status Sync:** Automatically polls Cloudflare's Edge API (`cfd_tunnel/{id}`) to detect when nodes come online without requiring open local router ports.
-- **Docker & Port Auto-Discovery:** Remote machines scan for listening TCP ports and running Docker containers (`docker ps`), streaming them to the dashboard for 1-click subdomain exposure.
-- **Zero Trust Web App Protection:** 1-click protect exposed subdomains using Cloudflare Access Email PIN verification, ensuring only authorized email addresses can access sensitive web applications.
-- **Dynamic Ingress Manager:** Add or delete subdomains with automatic DNS CNAME record upsertion and automatic conflict resolution.
-- **Firewall-Immune Deployment:** Uses direct Cloudflare CDN installation so local Windows Defender firewalls or Wi-Fi AP isolation never block setup.
-- **Native SSH Support:** Pre-configured SSH proxy command for instant `ssh homelab` terminal access from anywhere in the world.
-- **Dark Glassmorphic UI:** Built with Tailwind CSS v4 and Lucide React icons.
-
----
-
-## 🛠️ Quick Start
-
-### 1. Prerequisites
-- **Rust & Cargo** (`cargo >= 1.75`)
-- **Node.js** (`node >= 18`)
-
-### 2. Start Both Services
-
-#### On Windows (PowerShell):
-```powershell
-.\start.ps1
-```
-
-#### On Linux / macOS:
 ```bash
-chmod +x start.sh
-./start.sh
+git clone https://github.com/Suhar121/cf-tunnel-dashboard.git
+cd cf-tunnel-dashboard
 ```
 
-#### Or Run Independently:
+or send your local checkout from your PC, without build folders (works in
+PowerShell too; run it inside the project folder):
+
 ```bash
-# Terminal 1: Rust Backend
-cd backend
-cargo run
-
-# Terminal 2: Next.js Frontend
-cd frontend
-npm install
-npm run dev
+tar --exclude=node_modules --exclude=target --exclude=out --exclude=.next -czf - backend frontend install.sh | ssh you@your-server "mkdir -p cf-tunnel-dashboard && tar -xzf - -C cf-tunnel-dashboard"
 ```
 
-Open **`http://localhost:3000`** in your browser.
+**2. Run the installer:**
+
+```bash
+cd ~/cf-tunnel-dashboard
+sudo bash install.sh
+```
+
+It installs nginx, cloudflared, Rust and Node 22 (if missing), builds the
+panel, and runs it as the `cf-tunnel-panel` systemd service on
+`127.0.0.1:8080`. Re-run it to update. If the box had the old
+`homelab-agent`, it is removed. The first build takes a few minutes and needs
+about 2 GB of RAM; on a small VPS add swap first:
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+```
+
+**3. Open the panel.** It only listens on localhost, so from your own computer:
+
+```bash
+ssh -L 8080:localhost:8080 you@your-server
+```
+
+and browse to `http://localhost:8080`.
+
+**4a. No domain / no API token: quick tunnels.** Under *Quick tunnels*, enter
+a port (e.g. `3000`) and press *Start tunnel*. You get a random
+`https://….trycloudflare.com` address in a few seconds. No Cloudflare account
+needed. The address changes whenever the tunnel or panel restarts, and anyone
+with the link can open it, so use it for testing and sharing, not for the
+panel itself (the panel refuses to publish itself this way).
+
+**4b. Your own domain.**
+
+1. **Settings**: Cloudflare account ID and API token (permissions below).
+2. **Set up this server**: pick the domain. The panel creates the tunnel,
+   installs cloudflared here as a service and writes its nginx site. Give it a
+   **panel address** (e.g. `panel.yourdomain.com`) and the panel is published
+   through its own tunnel behind a Cloudflare Access email code, so you no
+   longer need the SSH tunnel.
+3. **Routes**: add `app.yourdomain.com → http://localhost:3000`, or expose a
+   detected listening port in one click.
+
+## How a request flows
+
+```
+Visitor ─HTTPS─▶ Cloudflare (TLS, Access) ─tunnel─▶ cloudflared ─▶ nginx 127.0.0.1:80 ─▶ your service
+                                                                  ▲
+                    cf-tunnel-panel (127.0.0.1:8080) writes ──────┘ and updates Cloudflare via API
+```
+
+- nginx listens on **loopback only**, so traffic can't skip Cloudflare Access by
+  hitting the server's port 80 directly.
+- If nginx is down or its config fails `nginx -t`, the panel rolls the file back
+  and points the tunnel ingress straight at the services until nginx recovers.
+- `ssh://` and `tcp://` routes go through cloudflared directly, not nginx.
+
+## What lives where on the server
+
+| Path | What |
+| --- | --- |
+| `/opt/cf-tunnel-panel/bin/cf-tunnel-panel` | panel binary |
+| `/opt/cf-tunnel-panel/web/` | dashboard (static export) |
+| `/var/lib/cf-tunnel-panel/panel.db` | settings, routes, API token (root-only) |
+| `/etc/nginx/sites-available/cf-tunnel-panel.conf` | generated nginx site |
+| `cf-tunnel-panel.service`, `cloudflared.service` | systemd units |
+
+Environment (set in the unit): `PORT`, `BIND_ADDR` (default `127.0.0.1`),
+`DATABASE_PATH`, `STATIC_DIR`, `NGINX_CONF_PATH`, `NGINX_ENABLED_PATH`,
+`LOCAL_APPLY=0` to stop the panel touching nginx/cloudflared.
+
+## Local development
+
+```bash
+# Terminal 1 (on Windows/macOS the panel won't touch nginx or cloudflared)
+cd backend && cargo run
+# Terminal 2
+cd frontend && npm install && npm run dev   # http://localhost:3000, proxies /api to :8080
+```
+
+`npm run build` produces the static export in `frontend/out`, which the backend
+serves from `STATIC_DIR` (default `../frontend/out`).
 
 ---
 
 ## 🔑 Cloudflare API Setup
 
-In the **Cloudflare API** tab of the dashboard:
+In **Settings**:
 1. Provide a Cloudflare API Token with these permissions:
    - **Account** ➔ `Cloudflare Tunnel` ➔ `Edit`
    - **Zone** ➔ `DNS` ➔ `Edit`
    - **Zone** ➔ `Zone` ➔ `Read`
    - **Account** ➔ `Access: Apps and Policies` ➔ `Edit` (for 1-click Zero Trust Email PIN protection)
 2. Provide your **Account ID** (found in the sidebar of any domain in the Cloudflare dashboard).
-3. The dashboard will automatically fetch your active domains and make them available in the node creator.
+3. The dashboard will automatically fetch your active domains and offer them when you set up the server.
 
 ---
 
@@ -164,30 +168,16 @@ ssh homelab
 
 ```
 cf-tunnel-dashboard/
-├── backend/                   # Rust Axum Backend
-│   ├── src/
-│   │   ├── main.rs            # Server entry, routing & health worker
-│   │   ├── models.rs          # Data models (Machines, Routes, Cloudflare)
-│   │   ├── db.rs              # SQLite persistence (rusqlite bundled)
-│   │   ├── cloudflare.rs      # Cloudflare API v4 client
-│   │   ├── agent_script.rs    # Dynamic bash installer script generator
-│   │   └── routes/            # Route modules (machines, cloudflare, agent)
-│   ├── Cargo.toml
-│   └── .env.example
-│
-├── frontend/                  # Next.js 16 App Router
-│   ├── src/
-│   │   ├── app/               # Layout, styles & dashboard page
-│   │   ├── components/        # Navbar, Modals, Settings & Logs
-│   │   └── lib/               # Typed API client & universal clipboard
-│   ├── next.config.ts         # Proxy rewrites to :8080 & Turbopack config
-│   ├── postcss.config.mjs
-│   └── package.json
-│
-├── start.ps1                  # Windows one-click start script
-├── start.sh                   # Unix one-click start script
-├── .gitignore
-└── README.md
+├── install.sh                 # Installs the panel on a server (run as root)
+├── backend/                   # Rust Axum panel
+│   └── src/
+│       ├── main.rs            # Routes, static dashboard, health loop
+│       ├── local_node.rs      # Writes nginx, installs cloudflared, health, port scan
+│       ├── nginx_compiler.rs  # Routes -> nginx site
+│       ├── cloudflare.rs      # Cloudflare API v4 client
+│       ├── db.rs / models.rs  # SQLite persistence
+│       └── routes/            # machines, cloudflare, logs
+└── frontend/                  # Next.js dashboard, built as a static export
 ```
 
 ---
@@ -195,7 +185,8 @@ cf-tunnel-dashboard/
 ## 🛡️ Security Note
 
 - **Never commit `.db` or `.env` files.** The `.gitignore` is configured to ignore all SQLite databases and environment secrets.
-- Inbound ports on your remote machines do **not** need to be opened on your router. Cloudflare tunnels operate entirely via outbound encrypted connections.
+- No inbound ports need to be open. The tunnel is outbound-only, nginx and the panel listen on localhost only.
+- The panel runs as root (it edits nginx and installs services) and stores the Cloudflare API token in `/var/lib/cf-tunnel-panel` (mode 700). Only publish the panel through a route protected by Cloudflare Access.
 
 ---
 

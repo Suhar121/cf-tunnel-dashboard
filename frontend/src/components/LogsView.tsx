@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Terminal, RefreshCw, Loader2, Clock } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { AuditLog, fetchLogs } from "@/lib/api";
+import { Button } from "@/components/ui/button";
 
 export const LogsView: React.FC = () => {
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -26,73 +27,76 @@ export const LogsView: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
+  // Group events by calendar day, newest first
+  const groups: { day: string; items: AuditLog[] }[] = [];
+  for (const log of logs) {
+    const d = new Date(log.timestamp);
+    const day = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.items.push(log);
+    else groups.push({ day, items: [log] });
+  }
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="rise mx-auto max-w-5xl space-y-6">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2.5">
-            <Terminal className="w-5 h-5 text-orange-400" />
-            Audit & System Logs
-          </h2>
-          <p className="text-xs text-neutral-400 mt-1">
-            Real-time feed of tunnel provisioning, remote node handshakes, and Cloudflare DNS changes.
-          </p>
+          <h1 className="text-[28px] font-medium leading-tight">Activity</h1>
+          <p className="mt-1 text-sm text-fg-2">Tunnel connections, DNS changes and Nginx reloads, newest first</p>
         </div>
-        <button
-          onClick={loadLogs}
-          disabled={loading}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-orange-400" : ""}`} />
-          <span>Refresh</span>
-        </button>
-      </div>
-
-      <div className="bg-neutral-950 border border-neutral-800 rounded-2xl overflow-hidden shadow-xl font-mono text-xs">
-        <div className="px-4 py-2.5 bg-neutral-900/60 border-b border-neutral-800 flex items-center justify-between text-[11px] text-neutral-400">
-          <span>EVENT STREAM (LATEST 50)</span>
-          <span>AUTO-REFRESH: 5s</span>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-2 text-[13px] text-fg-3">
+            <span className="size-1.5 rounded-full bg-ok" />
+            Updates every 5s
+          </span>
+          <Button variant="ghost" size="sm" onClick={loadLogs} disabled={loading}>
+            <RefreshCw className={loading ? "animate-spin" : ""} />
+            Refresh
+          </Button>
         </div>
+      </header>
 
+      <div className="overflow-hidden rounded-xl border border-line bg-surface">
         {loading && logs.length === 0 ? (
-          <div className="py-20 flex items-center justify-center text-neutral-500 gap-2 font-sans text-xs">
-            <Loader2 className="w-4 h-4 animate-spin text-orange-400" />
-            <span>Fetching logs...</span>
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-fg-2">
+            <RefreshCw className="size-4 animate-spin text-fg-3" />
+            Loading activity
           </div>
         ) : logs.length === 0 ? (
-          <div className="py-16 text-center text-neutral-500 font-sans text-xs">
-            No events recorded yet. Logs will appear here once tunnels or machines are created.
+          <div className="py-16 text-center">
+            <p className="text-sm text-fg">Nothing recorded yet</p>
+            <p className="mt-1 text-[13px] text-fg-2">Events appear here as nodes connect and routes change</p>
           </div>
         ) : (
-          <div className="divide-y divide-neutral-900 max-h-[600px] overflow-y-auto">
-            {logs.map((log) => {
-              const dateStr = new Date(log.timestamp).toLocaleTimeString();
-              const isError = log.level === "ERROR";
-              return (
-                <div key={log.id} className="px-4 py-2.5 hover:bg-neutral-900/40 flex items-start gap-3 transition-colors">
-                  <span className="text-neutral-500 text-[11px] shrink-0 flex items-center gap-1 pt-0.5">
-                    <Clock className="w-3 h-3 text-neutral-600" />
-                    {dateStr}
-                  </span>
-                  <span
-                    className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                      isError
-                        ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                        : "bg-orange-500/10 text-orange-400 border border-orange-500/20"
-                    }`}
-                  >
-                    {log.level}
-                  </span>
-                  <span className={`break-all ${isError ? "text-rose-300" : "text-neutral-300"}`}>
-                    {log.message}
-                  </span>
+          <div className="max-h-[calc(100vh-14rem)] overflow-y-auto">
+            {groups.map((g) => (
+              <section key={g.day}>
+                <div className="sticky top-0 z-10 border-b border-line bg-sunken/95 px-5 py-2 text-xs text-fg-3 backdrop-blur">
+                  {g.day}
                 </div>
-              );
-            })}
+                <ol className="divide-y divide-line">
+                  {g.items.map((log) => {
+                    const isError = log.level === "ERROR";
+                    const isWarn = log.level === "WARN" || log.level === "WARNING";
+                    return (
+                      <li key={log.id} className="grid grid-cols-[72px_12px_minmax(0,1fr)] items-baseline gap-3 px-5 py-3 transition-colors hover:bg-raised/40">
+                        <time className="font-mono text-xs tabular-nums text-fg-3">
+                          {new Date(log.timestamp).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}
+                        </time>
+                        <span
+                          className={`size-1.5 translate-y-[-1px] rounded-full ${isError ? "bg-err" : isWarn ? "bg-warn" : "bg-fg-3/50"}`}
+                          title={log.level}
+                        />
+                        <p className={`break-words text-[13px] ${isError ? "text-err" : "text-fg"}`}>{log.message}</p>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            ))}
           </div>
         )}
       </div>
     </div>
   );
 };
-
