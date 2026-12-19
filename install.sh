@@ -70,11 +70,20 @@ fi
 ok "$(cloudflared --version | head -n1)"
 
 # --- 3. Toolchains (Rust + Node 20+) -------------------------------------------
-if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v cargo >/dev/null && ! command -v rustup >/dev/null; then
   step "Installing Rust (rustup, minimal profile)"
   curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
 fi
-export PATH="$HOME/.cargo/bin:$PATH"
+# rustup can be present with no default toolchain (e.g. the distro's rustup
+# package); then `cargo` is only a proxy that refuses to run.
+if ! cargo --version >/dev/null 2>&1; then
+  command -v rustup >/dev/null || die "cargo is installed but not working, and rustup is missing"
+  step "Setting up the stable Rust toolchain"
+  rustup toolchain install stable --profile minimal
+  rustup default stable
+fi
+cargo --version >/dev/null 2>&1 || die "Rust is still not usable: check 'cargo --version'"
 
 NODE_MAJOR=$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || echo 0)
 if [ "${NODE_MAJOR:-0}" -lt 20 ]; then
