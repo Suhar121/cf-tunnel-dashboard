@@ -11,13 +11,20 @@
 # Env overrides:
 #   REPO_URL     git URL to clone when not run from a checkout
 #   REPO_REF     branch/tag to build (default: main)
-#   PANEL_PORT   port the panel listens on (default: 8080, localhost only)
+#   PANEL_PORT   first-install port (default 8080)
+#   PANEL_BIND   first-install address (default 127.0.0.1; 0.0.0.0 = all interfaces)
+#
+# After install, change address/port in /etc/cf-tunnel-panel/panel.env and
+# run: sudo systemctl restart cf-tunnel-panel
 # ==============================================================================
 set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/Suhar121/cf-tunnel-dashboard.git}"
 REPO_REF="${REPO_REF:-main}"
 PANEL_PORT="${PANEL_PORT:-8080}"
+PANEL_BIND="${PANEL_BIND:-127.0.0.1}"
+ENV_DIR=/etc/cf-tunnel-panel
+ENV_FILE=$ENV_DIR/panel.env
 
 PREFIX=/opt/cf-tunnel-panel
 DATA_DIR=/var/lib/cf-tunnel-panel
@@ -134,7 +141,32 @@ if systemctl list-unit-files 2>/dev/null | grep -q '^homelab-agent.service'; the
   rm -f /etc/systemd/system/homelab-agent.service /usr/local/bin/homelab-agent.sh
 fi
 
-# --- 7. Service ----------------------------------------------------------------
+# --- 7. Settings file (kept across re-installs) --------------------------------
+mkdir -p "$ENV_DIR"
+if [ ! -f "$ENV_FILE" ]; then
+  cat > "$ENV_FILE" <<EOF
+# cf-tunnel-panel settings. After editing: sudo systemctl restart cf-tunnel-panel
+
+# Address the panel listens on:
+#   127.0.0.1    only this server (open it via SSH port-forward or its tunnel address)
+#   0.0.0.0      every network interface (reachable on your LAN/public IP; protected
+#                by the panel login, but consider a firewall rule too)
+#   192.168.x.y  one specific interface
+BIND_ADDR=$PANEL_BIND
+
+# Port the panel listens on
+PORT=$PANEL_PORT
+EOF
+  chmod 600 "$ENV_FILE"
+  ok "Wrote $ENV_FILE"
+else
+  ok "Keeping existing $ENV_FILE"
+fi
+# Read back what the service will actually use (for the messages below)
+PANEL_BIND=$(sed -n 's/^BIND_ADDR=//p' "$ENV_FILE" | tail -n1); PANEL_BIND=${PANEL_BIND:-127.0.0.1}
+PANEL_PORT=$(sed -n 's/^PORT=//p' "$ENV_FILE" | tail -n1); PANEL_PORT=${PANEL_PORT:-8080}
+
+# --- 8. Service ----------------------------------------------------------------
 cat > /etc/systemd/system/$SERVICE.service <<EOF
 [Unit]
 Description=Cloudflare Tunnel panel (manages this server's tunnel and nginx)
@@ -143,8 +175,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=PORT=$PANEL_PORT
+Environment=PORT=8080
 Environment=BIND_ADDR=127.0.0.1
+EnvironmentFile=-$ENV_FILE
 Environment=DATABASE_PATH=$DATA_DIR/panel.db
 Environment=STATIC_DIR=$PREFIX/web
 Environment=RUST_LOG=backend=info
@@ -159,23 +192,32 @@ systemctl daemon-reload
 systemctl enable --now "$SERVICE"
 sleep 2
 systemctl is-active --quiet "$SERVICE" || { journalctl -u "$SERVICE" -n 30 --no-pager; die "Panel failed to start"; }
-ok "Panel running on 127.0.0.1:$PANEL_PORT"
+ok "Panel running on $PANEL_BIND:$PANEL_PORT"
 
 HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo ""
 echo -e "${GREEN}==========================================================${NC}"
 echo -e "${GREEN} Panel installed. This server now manages itself.${NC}"
 echo -e "${GREEN}==========================================================${NC}"
-echo " The panel only listens on localhost. To open it the first time,"
-echo " from your own computer run:"
+if [ "$PANEL_BIND" = "127.0.0.1" ] || [ "$PANEL_BIND" = "localhost" ]; then
+  echo " The panel only listens on localhost. To open it, from your own"
+  echo " computer run:"
+  echo ""
+  echo "   ssh -L $PANEL_PORT:localhost:$PANEL_PORT ${SUDO_USER:-user}@${HOST_IP:-this-server}"
+  echo ""
+  echo " then browse to http://localhost:$PANEL_PORT"
+else
+  if [ "$PANEL_BIND" = "0.0.0.0" ]; then SHOW_IP=${HOST_IP:-this-server}; else SHOW_IP=$PANEL_BIND; fi
+  echo " Open http://$SHOW_IP:$PANEL_PORT in your browser."
+fi
 echo ""
-echo "   ssh -L $PANEL_PORT:localhost:$PANEL_PORT ${SUDO_USER:-user}@${HOST_IP:-this-server}"
-echo ""
-echo " then browse to http://localhost:$PANEL_PORT and:"
+echo " First visit: create the panel account (sign-up closes after that). Then:"
 echo "   1. Settings: add your Cloudflare account ID and API token"
+echo "      (or skip it and use Quick tunnels, no token needed)"
 echo "   2. Set up this server: pick the domain, and a panel address"
 echo "      (e.g. panel.yourdomain.com, behind an email code) so you"
 echo "      don't need the SSH tunnel after that"
 echo ""
+echo " Address/port: $ENV_FILE  (then: sudo systemctl restart $SERVICE)"
 echo " Logs:    journalctl -u $SERVICE -f"
 echo " Update:  re-run this script"

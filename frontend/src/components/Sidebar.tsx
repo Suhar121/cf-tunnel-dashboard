@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { BookOpen, ScrollText, Server, Settings } from "lucide-react";
+import { BookOpen, LogOut, ScrollText, Server, Settings } from "lucide-react";
+import { useAuth } from "@/components/AuthGate";
 import { fetchNetworkInfo } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -46,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   serverOnline,
 }) => {
   const hostname = useHostname();
+  const { username, signOut } = useAuth();
 
   const items: { id: AppTab; label: string; Icon: typeof Server; meta?: React.ReactNode }[] = [
     {
@@ -116,6 +118,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         <div className="mt-auto space-y-3 border-t border-line p-3">
+          {username && (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="truncate text-[13px] text-fg-2" title="Logged in">
+                {username}
+              </span>
+              <button
+                onClick={signOut}
+                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-fg-3 transition-colors hover:bg-raised hover:text-fg"
+              >
+                <LogOut className="size-3.5" />
+                Log out
+              </button>
+            </div>
+          )}
           <ThemeToggle />
         </div>
       </aside>
@@ -133,6 +149,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <BookOpen className="size-4" />
             </button>
+            {username && (
+              <button
+                onClick={signOut}
+                className="flex size-8 items-center justify-center rounded-lg text-fg-2 hover:bg-raised"
+                aria-label="Log out"
+              >
+                <LogOut className="size-4" />
+              </button>
+            )}
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-2">

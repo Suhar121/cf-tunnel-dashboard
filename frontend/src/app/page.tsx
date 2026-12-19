@@ -9,6 +9,7 @@ import { SettingsView } from "@/components/SettingsView";
 import { LogsView } from "@/components/LogsView";
 import { NodeInspector } from "@/components/fleet/NodeInspector";
 import { QuickTunnels } from "@/components/QuickTunnels";
+import { AuthGate } from "@/components/AuthGate";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -26,7 +27,15 @@ import {
  * this server. Setting it up creates the tunnel and installs it here; routes
  * are written straight into this server's nginx.
  */
-export default function Dashboard() {
+export default function Page() {
+  return (
+    <AuthGate>
+      <Dashboard />
+    </AuthGate>
+  );
+}
+
+function Dashboard() {
   const [activeTab, setActiveTab] = useState<"machines" | "settings" | "logs">("machines");
   const [server, setServer] = useState<Machine | null>(null);
   const [zones, setZones] = useState<CloudflareZone[]>([]);

@@ -57,13 +57,19 @@ about 2 GB of RAM; on a small VPS add swap first:
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 ```
 
-**3. Open the panel.** It only listens on localhost, so from your own computer:
+**3. Open the panel.** By default it only listens on localhost, so from your
+own computer:
 
 ```bash
 ssh -L 8080:localhost:8080 you@your-server
 ```
 
-and browse to `http://localhost:8080`.
+and browse to `http://localhost:8080`. To reach it directly on the server's
+IP instead, change the address (see *Address and port* below).
+
+**On first visit, create the panel account.** Sign-up is only open while no
+account exists; after that it closes and everyone has to log in. Sessions
+last 30 days; *Log out* is at the bottom of the sidebar.
 
 **4a. No domain / no API token: quick tunnels.** Under *Quick tunnels*, enter
 a port (e.g. `3000`) and press *Start tunnel*. You get a random
@@ -103,13 +109,35 @@ Visitor ─HTTPS─▶ Cloudflare (TLS, Access) ─tunnel─▶ cloudflared ─�
 | --- | --- |
 | `/opt/cf-tunnel-panel/bin/cf-tunnel-panel` | panel binary |
 | `/opt/cf-tunnel-panel/web/` | dashboard (static export) |
-| `/var/lib/cf-tunnel-panel/panel.db` | settings, routes, API token (root-only) |
+| `/etc/cf-tunnel-panel/panel.env` | listen address and port |
+| `/var/lib/cf-tunnel-panel/panel.db` | settings, routes, API token, panel account (root-only) |
 | `/etc/nginx/sites-available/cf-tunnel-panel.conf` | generated nginx site |
 | `cf-tunnel-panel.service`, `cloudflared.service` | systemd units |
 
-Environment (set in the unit): `PORT`, `BIND_ADDR` (default `127.0.0.1`),
-`DATABASE_PATH`, `STATIC_DIR`, `NGINX_CONF_PATH`, `NGINX_ENABLED_PATH`,
-`LOCAL_APPLY=0` to stop the panel touching nginx/cloudflared.
+### Address and port
+
+Edit `/etc/cf-tunnel-panel/panel.env` (the installer creates it and never
+overwrites it), then restart:
+
+```bash
+sudo nano /etc/cf-tunnel-panel/panel.env
+sudo systemctl restart cf-tunnel-panel
+```
+
+```ini
+BIND_ADDR=0.0.0.0   # 127.0.0.1 = this server only, 0.0.0.0 = every interface, or one IP
+PORT=8080
+```
+
+You can also set them on first install: `sudo PANEL_BIND=0.0.0.0 PANEL_PORT=9000 bash install.sh`.
+With `0.0.0.0` the panel is reachable on your LAN/public IP, protected by its
+login over plain HTTP; prefer the tunnel address or an SSH port-forward from
+outside your network, or firewall the port.
+
+Other settings (in the unit): `DATABASE_PATH`, `STATIC_DIR`, `NGINX_CONF_PATH`,
+`NGINX_ENABLED_PATH`, `LOCAL_APPLY=0` to stop the panel touching
+nginx/cloudflared. For local development the backend also reads `backend/.env`
+(see `backend/.env.example`).
 
 ## Local development
 

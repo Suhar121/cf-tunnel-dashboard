@@ -8,6 +8,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+mod auth;
 mod cloudflare;
 mod db;
 mod local_node;
@@ -67,6 +68,9 @@ async fn main() -> anyhow::Result<()> {
     let local_ip = detect_local_ip();
     tracing::info!("Detected Host LAN IP: {}", local_ip);
 
+    // Panel accounts and sessions
+    auth::init_tables(&pool);
+
     // Quick tunnels (no Cloudflare account needed): table + restart saved ones
     quick_tunnels::init_table(&pool);
     tokio::spawn(quick_tunnels::resume_all(pool.clone()));
@@ -88,6 +92,11 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/api/health", get(|| async { "OK" }))
+        // Login (sign-up only while no account exists)
+        .route("/api/auth/status", get(auth::status_handler))
+        .route("/api/auth/signup", post(auth::signup_handler))
+        .route("/api/auth/login", post(auth::login_handler))
+        .route("/api/auth/logout", post(auth::logout_handler))
         .route("/api/system/network", get(network_info_handler))
         .route("/api/logs", get(routes::logs::list_logs_handler))
         // Cloudflare settings & domain management
@@ -115,6 +124,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/machines/:id/nginx-reload", post(routes::machines::reload_machine_nginx_handler))
         .route("/api/machines/:id/sync", post(routes::machines::sync_machine_handler))
         .fallback_service(ServeDir::new(&static_dir).fallback(ServeFile::new(index)))
+        .layer(axum::middleware::from_fn_with_state(pool.clone(), auth::require_auth))
         .layer(TraceLayer::new_for_http())
         .with_state(pool);
 

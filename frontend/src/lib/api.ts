@@ -92,14 +92,25 @@ export interface AuditLog {
 
 const API_BASE = "";
 
+/** Fired when the API says the session is gone; the auth gate shows the login page. */
+export const UNAUTHORIZED_EVENT = "panel:unauthorized";
+
+async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, { credentials: "same-origin", ...init });
+  if (res.status === 401 && !input.includes("/api/auth/") && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  }
+  return res;
+}
+
 export async function fetchSettings(): Promise<CloudflareSettings> {
-  const res = await fetch(`${API_BASE}/api/cloudflare/config`);
+  const res = await apiFetch(`${API_BASE}/api/cloudflare/config`);
   if (!res.ok) throw new Error("Failed to fetch settings");
   return res.json();
 }
 
 export async function fetchNetworkInfo(): Promise<NetworkInfo> {
-  const res = await fetch(`${API_BASE}/api/system/network`);
+  const res = await apiFetch(`${API_BASE}/api/system/network`);
   if (!res.ok) throw new Error("Failed to fetch network info");
   return res.json();
 }
@@ -110,7 +121,7 @@ export async function saveSettings(data: {
   server_url?: string;
   admin_email?: string;
 }): Promise<{ success: boolean; message: string }> {
-  const res = await fetch(`${API_BASE}/api/cloudflare/config`, {
+  const res = await apiFetch(`${API_BASE}/api/cloudflare/config`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -121,7 +132,7 @@ export async function saveSettings(data: {
 }
 
 export async function testCloudflareToken(api_token: string) {
-  const res = await fetch(`${API_BASE}/api/cloudflare/test`, {
+  const res = await apiFetch(`${API_BASE}/api/cloudflare/test`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ api_token }),
@@ -132,14 +143,14 @@ export async function testCloudflareToken(api_token: string) {
 }
 
 export async function fetchZones(): Promise<CloudflareZone[]> {
-  const res = await fetch(`${API_BASE}/api/cloudflare/zones`);
+  const res = await apiFetch(`${API_BASE}/api/cloudflare/zones`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to fetch zones");
   return json.zones || [];
 }
 
 export async function fetchMachines(): Promise<Machine[]> {
-  const res = await fetch(`${API_BASE}/api/machines`);
+  const res = await apiFetch(`${API_BASE}/api/machines`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to fetch machines");
   return json.machines || [];
@@ -151,7 +162,7 @@ export async function fetchMachineDetails(id: string): Promise<{
   discovered?: DiscoveredService[];
   nginx_config_path?: string;
 }> {
-  const res = await fetch(`${API_BASE}/api/machines/${id}`);
+  const res = await apiFetch(`${API_BASE}/api/machines/${id}`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to fetch machine details");
   return json;
@@ -163,7 +174,7 @@ export async function createMachine(data: {
   zone_id?: string;
   zone_name?: string;
 }): Promise<{ machine: Machine; warnings: string[] }> {
-  const res = await fetch(`${API_BASE}/api/machines`, {
+  const res = await apiFetch(`${API_BASE}/api/machines`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -174,7 +185,7 @@ export async function createMachine(data: {
 }
 
 export async function deleteMachine(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/machines/${id}`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${id}`, {
     method: "DELETE",
   });
   const json = await res.json();
@@ -192,7 +203,7 @@ export async function addRoute(
     websocket_enabled?: boolean;
   }
 ): Promise<AddRouteResult> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/routes`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/routes`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -203,7 +214,7 @@ export async function addRoute(
 }
 
 export async function deleteRoute(machineId: string, routeId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/routes/${routeId}`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/routes/${routeId}`, {
     method: "DELETE",
   });
   const json = await res.json();
@@ -218,7 +229,7 @@ export async function toggleRouteProtection(
     allowed_emails?: string;
   }
 ): Promise<{ success: boolean; is_protected: boolean; allowed_emails?: string }> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/routes/${routeId}/toggle-protect`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/routes/${routeId}/toggle-protect`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -229,7 +240,7 @@ export async function toggleRouteProtection(
 }
 
 export async function fetchDiscoveredServices(machineId: string): Promise<DiscoveredService[]> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/discovered`);
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/discovered`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to fetch discovered services");
   return json.services || [];
@@ -244,7 +255,7 @@ export async function exposeDiscoveredService(
     allowed_emails?: string;
   }
 ): Promise<AddRouteResult> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/expose-discovered`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/expose-discovered`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -255,7 +266,7 @@ export async function exposeDiscoveredService(
 }
 
 export async function syncMachine(machineId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/sync`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/sync`, {
     method: "POST",
   });
   const json = await res.json();
@@ -263,14 +274,14 @@ export async function syncMachine(machineId: string): Promise<void> {
 }
 
 export async function fetchLogs(): Promise<AuditLog[]> {
-  const res = await fetch(`${API_BASE}/api/logs`);
+  const res = await apiFetch(`${API_BASE}/api/logs`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to fetch logs");
   return json.logs || [];
 }
 
 export async function fetchNginxConfig(machineId: string): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/nginx-config`);
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/nginx-config`);
   if (!res.ok) throw new Error("Failed to fetch Nginx configuration");
   return res.text();
 }
@@ -278,7 +289,7 @@ export async function fetchNginxConfig(machineId: string): Promise<string> {
 export async function reloadNginx(
   machineId: string
 ): Promise<{ success: boolean; nginx_version_epoch: number; message: string }> {
-  const res = await fetch(`${API_BASE}/api/machines/${machineId}/nginx-reload`, {
+  const res = await apiFetch(`${API_BASE}/api/machines/${machineId}/nginx-reload`, {
     method: "POST",
   });
   const json = await res.json();
@@ -297,14 +308,14 @@ export interface QuickTunnel {
 }
 
 export async function fetchQuickTunnels(): Promise<QuickTunnel[]> {
-  const res = await fetch(`${API_BASE}/api/quick-tunnels`);
+  const res = await apiFetch(`${API_BASE}/api/quick-tunnels`);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to load quick tunnels");
   return json.tunnels || [];
 }
 
 export async function startQuickTunnel(target: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/quick-tunnels`, {
+  const res = await apiFetch(`${API_BASE}/api/quick-tunnels`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ target }),
@@ -314,12 +325,41 @@ export async function startQuickTunnel(target: string): Promise<void> {
 }
 
 export async function restartQuickTunnel(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/quick-tunnels/${id}/restart`, { method: "POST" });
+  const res = await apiFetch(`${API_BASE}/api/quick-tunnels/${id}/restart`, { method: "POST" });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || "Failed to restart quick tunnel");
 }
 
 export async function removeQuickTunnel(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/quick-tunnels/${id}`, { method: "DELETE" });
+  const res = await apiFetch(`${API_BASE}/api/quick-tunnels/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error("Failed to stop quick tunnel");
+}
+
+export interface AuthStatus {
+  has_users: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatus> {
+  const res = await apiFetch(`${API_BASE}/api/auth/status`);
+  if (!res.ok) throw new Error("Panel is not reachable");
+  return res.json();
+}
+
+async function postCredentials(path: string, username: string, password: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || "Request failed");
+}
+
+export const signup = (username: string, password: string) => postCredentials("/api/auth/signup", username, password);
+export const login = (username: string, password: string) => postCredentials("/api/auth/login", username, password);
+
+export async function logout(): Promise<void> {
+  await apiFetch(`${API_BASE}/api/auth/logout`, { method: "POST" });
 }
