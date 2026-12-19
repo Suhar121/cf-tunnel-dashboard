@@ -517,7 +517,7 @@ impl CloudflareClient {
                 self.account_id
             );
 
-            let mut payload = serde_json::json!({
+            let payload = serde_json::json!({
                 "name": name,
                 "domain": domain,
                 "type": "self_hosted",

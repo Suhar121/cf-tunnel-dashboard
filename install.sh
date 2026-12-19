@@ -21,6 +21,10 @@ set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/Suhar121/cf-tunnel-dashboard.git}"
 REPO_REF="${REPO_REF:-main}"
+# Remember what was passed explicitly: those values are written into an
+# existing panel.env too; defaults never overwrite it.
+PANEL_PORT_GIVEN="${PANEL_PORT:-}"
+PANEL_BIND_GIVEN="${PANEL_BIND:-}"
 PANEL_PORT="${PANEL_PORT:-8080}"
 PANEL_BIND="${PANEL_BIND:-127.0.0.1}"
 ENV_DIR=/etc/cf-tunnel-panel
@@ -160,11 +164,32 @@ EOF
   chmod 600 "$ENV_FILE"
   ok "Wrote $ENV_FILE"
 else
-  ok "Keeping existing $ENV_FILE"
+  set_env() { # key value
+    if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"; else echo "$1=$2" >> "$ENV_FILE"; fi
+  }
+  [ -n "$PANEL_BIND_GIVEN" ] && set_env BIND_ADDR "$PANEL_BIND_GIVEN"
+  [ -n "$PANEL_PORT_GIVEN" ] && set_env PORT "$PANEL_PORT_GIVEN"
+  if [ -n "$PANEL_BIND_GIVEN$PANEL_PORT_GIVEN" ]; then
+    ok "Updated $ENV_FILE"
+  else
+    ok "Keeping existing $ENV_FILE"
+  fi
 fi
 # Read back what the service will actually use (for the messages below)
 PANEL_BIND=$(sed -n 's/^BIND_ADDR=//p' "$ENV_FILE" | tail -n1); PANEL_BIND=${PANEL_BIND:-127.0.0.1}
 PANEL_PORT=$(sed -n 's/^PORT=//p' "$ENV_FILE" | tail -n1); PANEL_PORT=${PANEL_PORT:-8080}
+
+# The panel service is stopped at this point, so anything on the port is
+# another program.
+case "$PANEL_PORT" in ''|*[!0-9]*) die "PORT in $ENV_FILE is not a number: '$PANEL_PORT'" ;; esac
+if command -v ss >/dev/null && [ -n "$(ss -ltnH "( sport = :$PANEL_PORT )" 2>/dev/null)" ]; then
+  echo ""
+  ss -ltnpH "( sport = :$PANEL_PORT )" 2>/dev/null || true
+  echo ""
+  die "Port $PANEL_PORT is already used by the program above. Pick another port:
+      sudo PANEL_PORT=9000 bash install.sh
+    or set PORT= in $ENV_FILE and run: sudo systemctl restart $SERVICE"
+fi
 
 # --- 8. Service ----------------------------------------------------------------
 cat > /etc/systemd/system/$SERVICE.service <<EOF
@@ -191,7 +216,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
 sleep 2
-systemctl is-active --quiet "$SERVICE" || { journalctl -u "$SERVICE" -n 30 --no-pager; die "Panel failed to start"; }
+systemctl is-active --quiet "$SERVICE" || { journalctl -u "$SERVICE" -n 12 --no-pager; die "Panel failed to start (log above)"; }
 ok "Panel running on $PANEL_BIND:$PANEL_PORT"
 
 HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')

@@ -142,7 +142,13 @@ async fn main() -> anyhow::Result<()> {
     let addr = SocketAddr::new(bind_ip, port);
     tracing::info!("Panel listening on http://{}", addr);
 
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
+        anyhow::anyhow!(
+            "cannot listen on {}: {}. If another program uses this port, set PORT in /etc/cf-tunnel-panel/panel.env and run: sudo systemctl restart cf-tunnel-panel",
+            addr,
+            e
+        )
+    })?;
     axum::serve(listener, app).await?;
 
     Ok(())
